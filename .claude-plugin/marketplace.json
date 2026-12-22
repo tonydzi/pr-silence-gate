@@ -1,0 +1,15 @@
+{
+  "name": "pr-silence-gate",
+  "description": "PR silence gate by Anton Dziatkovskii, packaged as a Claude Code plugin.",
+  "owner": {
+    "name": "Anton Dziatkovskii",
+    "url": "https://github.com/tonydzi"
+  },
+  "plugins": [
+    {
+      "name": "pr-silence-gate",
+      "source": "./",
+      "description": "Blocks an agent's third unanswered comment on a pull request or issue in someone else's repository."
+    }
+  ]
+}

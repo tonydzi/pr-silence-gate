@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+# local gate log, if someone points PR_SILENCE_LOG into the repo
+*.jsonl
+.DS_Store

@@ -1,0 +1,39 @@
+{
+  "name": "pr-silence-gate",
+  "version": "0.1.0",
+  "description": "Stop an AI coding agent from posting a third comment into silence on someone else's pull request or issue. A Claude Code PreToolUse hook plus a plain CLI check for Codex, Gemini CLI or any script. Python stdlib and the GitHub CLI only.",
+  "author": {
+    "name": "Anton Dziatkovskii",
+    "url": "https://github.com/tonydzi"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/tonydzi/pr-silence-gate",
+  "homepage": "https://github.com/tonydzi/pr-silence-gate",
+  "keywords": [
+    "github",
+    "pull-requests",
+    "code-review",
+    "hooks",
+    "pretooluse",
+    "agent-safety",
+    "gh-cli",
+    "open-source-etiquette"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "PR Silence Gate",
+    "shortDescription": "No third comment into silence on a foreign PR",
+    "longDescription": "Stop an AI coding agent from posting a third comment into silence on someone else's pull request or issue. A Claude Code PreToolUse hook plus a plain CLI check for Codex, Gemini CLI or any script. Python stdlib and the GitHub CLI only.",
+    "developerName": "Anton Dziatkovskii",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read"
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png",
+    "defaultPrompt": [
+      "Check owner/repo#123 with pr-silence-gate before I comment on it again."
+    ],
+    "websiteURL": "https://github.com/tonydzi/pr-silence-gate"
+  }
+}

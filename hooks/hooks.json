@@ -1,0 +1,16 @@
+{
+  "description": "Run pr-silence-gate before every shell command the agent executes.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/pr_silence_gate.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
