@@ -1,6 +1,6 @@
 {
   "name": "pr-silence-gate",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Stop an AI coding agent from posting a third comment into silence on someone else's pull request or issue. A Claude Code PreToolUse hook plus a plain CLI check for Codex, Gemini CLI or any script. Python stdlib and the GitHub CLI only.",
   "author": {
     "name": "Anton Dziatkovskii",

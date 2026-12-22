@@ -50,8 +50,8 @@ DEFAULT_THRESHOLD = 2
 DEFAULT_LOG = os.path.join("~", ".pr-silence-gate", "log.jsonl")
 NAME = "pr-silence-gate"
 
-# `SILENCE_OK=1` as an environment prefix of the command (start of the line or after ; & |).
-UNLOCK_RE = re.compile(r"(?:^|[;&|\n])\s*(?:env\s+|\$env:)?SILENCE_OK\s*=\s*['\"]?1\b")
+# One token that sets the override: `SILENCE_OK=1`, or `$env:SILENCE_OK=1` in PowerShell.
+UNLOCK_RE = re.compile(r"^(?:\$env:)?SILENCE_OK=['\"]?1['\"]?$", re.I)
 # Fallback segment splitter, used only when the command cannot be tokenised (unbalanced quotes).
 SPLIT_RE = re.compile(r"\|\||&&|;|\||\n")
 # A pull request or issue URL given as the positional argument of `gh pr comment <url>`.
@@ -59,14 +59,14 @@ URL_RE = re.compile(r"github\.com/([\w.-]+)/([\w.-]+)/(?:pull|issues)/(\d+)")
 # REST endpoints that create a comment or a review when written to.
 API_RE = re.compile(
     r"^(?:https://api\.github\.com)?/?repos/([\w.-]+)/([\w.-]+)/"
-    r"(?:issues/(\d+)/comments|pulls/(\d+)/(?:comments|reviews))(?:\?.*)?$")
+    r"(?:issues/(\d+)/comments|pulls/(\d+)/(?:comments(?:/\d+/replies)?|reviews))(?:\?.*)?$")
 # A raw GraphQL comment mutation: the target is a node id, so the thread cannot be resolved here.
 GQL_ADD_RE = re.compile(r"\baddComment\b")
 # Shell operators that end one simple command.
 OPERATORS = {";", "&&", "||", "|", "&", "|&", "(", ")", ";;"}
 # `gh pr comment/review` flags that take no value; every other flag swallows the next token.
 BARE_FLAGS = ("--web", "--comment", "--approve", "--request-changes", "--edit-last",
-              "-w", "-c", "-a", "-r", "--delete-last", "--yes", "--create-if-none")
+              "-w", "-c", "-a", "-r", "--delete-last", "--yes", "--create-if-none", "--editor", "-e")
 # `gh api` flags that carry a request body and therefore turn the call into a POST.
 BODY_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
 WRITE_SUBCOMMANDS = (("pr", "comment"), ("pr", "review"), ("issue", "comment"))
@@ -200,14 +200,14 @@ def _segments(cmd):
 
 
 def _flag_value(tokens, names):
-    """Value of the first flag from `names`, written as `-R value`, `--repo=value` or `-Xvalue`."""
+    """Value of the first flag from `names`, written as `-R value`, `--repo=value` or `-Rvalue`."""
     for index, token in enumerate(tokens):
         for name in names:
             if token == name and index + 1 < len(tokens):
                 return tokens[index + 1]
             if token.startswith(name + "="):
                 return token.split("=", 1)[1]
-            if len(name) == 2 and token.startswith(name) and len(token) > 2 and name == "-X":
+            if len(name) == 2 and token.startswith(name) and len(token) > 2:
                 return token[2:]
     return None
 
@@ -220,8 +220,15 @@ def _first_positional(tokens, start):
             skip = False
             continue
         if token.startswith("-"):
-            if "=" not in token and token not in BARE_FLAGS:
-                skip = True  # a flag with a value: the next token is not positional
+            if token.startswith("--"):
+                skip = "=" not in token and token not in BARE_FLAGS
+            else:
+                # Short flags can be glued: `-cb text` is -c plus -b with a value in the next token,
+                # `-Rowner/repo` carries its value inside. The first flag that takes a value ends the run.
+                letters = token[1:]
+                while letters and "-" + letters[0] in BARE_FLAGS:
+                    letters = letters[1:]
+                skip = len(letters) == 1
             continue
         return token
     return None
@@ -236,17 +243,54 @@ def _strip_prefix(tokens):
     return tokens[index:]
 
 
+def _is_unlocked(tokens):
+    """True when SILENCE_OK=1 stands among the assignments in FRONT of this one simple command.
+
+    The same text inside a quoted comment body or on another command does not count.
+    """
+    prefix = tokens[:len(tokens) - len(_strip_prefix(tokens))]
+    return any(UNLOCK_RE.match(token) for token in prefix)
+
+
+def _sets_unlock(tokens):
+    """True for a segment that only sets the variable (`export SILENCE_OK=1`, `$env:SILENCE_OK = 1`).
+
+    Such a segment unlocks the commands after it on the same line, as it would in the shell.
+    """
+    if tokens and tokens[0] == "export":
+        return any(UNLOCK_RE.match(token) for token in tokens[1:])
+    # A bare `SILENCE_OK=1;` is a shell variable that never reaches the next command: not an override.
+    joined = "".join(tokens)
+    return joined.lower().startswith("$env:") and bool(UNLOCK_RE.match(joined))
+
+
 def targets_in(cmd):
+    """Threads the command would write to, as a list of `("owner/repo", number)`; see `_scan`."""
+    return [(repo, number) for repo, number, _ in _scan(cmd)]
+
+
+def _scan(cmd):
     """Find every thread the command would WRITE a comment or review to.
 
-    Input: the full shell command line. Output: list of `("owner/repo", number)`.
+    Input: the full shell command line. Output: list of `("owner/repo", number, unlocked)`, where
+    unlocked says that SILENCE_OK=1 applies to that very command. updated: 2026-12-22
     Reads (`gh api .../comments` without a body flag or with an explicit GET), prose that merely
     mentions `gh pr comment`, and commands whose thread cannot be named from the text (no number,
     or a number without `-R owner/repo`) produce nothing.
     """
-    found = []
+    found, unlocked_line = [], False
     for raw in _segments(cmd):
+        # A segment that only touches the variable switches the override for the rest of the line:
+        # `export SILENCE_OK=1` on, `unset SILENCE_OK` or `export SILENCE_OK=0` off again.
+        if re.match(r"(?:(?:export|unset|remove-item|ri)\b.*\bSILENCE_OK\b|\$env:SILENCE_OK\b)", " ".join(raw), re.I):
+            unlocked_line = _sets_unlock(raw)
+            continue
+        unlocked = unlocked_line or _is_unlocked(raw)
         tokens = _strip_prefix(raw)
+        # `gh pr -R owner/repo comment 5` is the same command as `gh pr comment 5 -R owner/repo`.
+        if len(tokens) > 3 and re.match(r"^(-R|--repo)", tokens[2]):
+            width = 2 if tokens[2] in ("-R", "--repo") else 1
+            tokens = tokens[:2] + tokens[2 + width:] + tokens[2:2 + width]
         if len(tokens) < 3 or os.path.basename(tokens[0]) not in ("gh", "gh.exe"):
             continue
         if tokens[1] == "api":
@@ -258,11 +302,11 @@ def targets_in(cmd):
             if method:  # an explicit method wins: `-X GET -f per_page=100` is a read
                 writes = method.upper() == "POST"
             else:
-                writes = any(t in BODY_FLAGS or t.startswith(("--field=", "--raw-field=", "--input="))
+                writes = any(t in BODY_FLAGS or t.startswith(("-f", "-F", "--field=", "--raw-field=", "--input="))
                              for t in tokens)
             if writes:
                 found.append(("%s/%s" % (match.group(1), match.group(2)),
-                              int(match.group(3) or match.group(4))))
+                              int(match.group(3) or match.group(4)), unlocked))
             continue
         if (tokens[1], tokens[2]) not in WRITE_SUBCOMMANDS:
             continue
@@ -270,9 +314,9 @@ def targets_in(cmd):
         repo = _flag_value(tokens, ["-R", "--repo"])
         url = URL_RE.search(target or "")
         if url:
-            found.append(("%s/%s" % (url.group(1), url.group(2)), int(url.group(3))))
+            found.append(("%s/%s" % (url.group(1), url.group(2)), int(url.group(3)), unlocked))
         elif target and target.isdigit() and repo and re.match(r"^[\w.-]+/[\w.-]+$", repo):
-            found.append((repo, int(target)))
+            found.append((repo, int(target), unlocked))
     return found
 
 
@@ -373,7 +417,7 @@ def judge(cmd, api=gh_api, env=None):
     """Decide about one shell command. Returns `(exit_code, message)`; 0 = run it, 2 = refuse it.
 
     Order of judgement:
-      1. `SILENCE_OK=1` prefix: pass, and leave a `bypass` row in the log;
+      1. `SILENCE_OK=1` in front of a comment command: that command passes, with a `bypass` row in the log;
       2. no writing comment command found: pass (a raw GraphQL `addComment` passes with a warning);
       3. for every target: own repository passes without reading the thread; a thread opened by
          someone else passes; THRESHOLD or more unanswered comments of ours blocks;
@@ -383,10 +427,12 @@ def judge(cmd, api=gh_api, env=None):
     """
     env = os.environ if env is None else env
     cmd = cmd or ""
-    if UNLOCK_RE.search(cmd):
+    scanned = _scan(cmd)
+    targets = [(repo, number) for repo, number, unlocked in scanned if not unlocked]
+    if len(targets) < len(scanned):
         log_event("bypass", {"cmd": cmd[:200]}, env)
-        return 0, "%s: SILENCE_OK=1 override accepted and written to the log." % NAME
-    targets = targets_in(cmd)
+        if not targets:
+            return 0, "%s: SILENCE_OK=1 override accepted and written to the log." % NAME
     if not targets:
         if GQL_ADD_RE.search(cmd) and re.search(r"\bgh\b.*\bgraphql\b", cmd, re.S):
             log_event("unresolved-graphql", {"cmd": cmd[:200]}, env)

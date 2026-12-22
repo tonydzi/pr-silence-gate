@@ -81,8 +81,8 @@ def test_plugin_hook_file_points_at_the_script():
 
 
 def test_manifest_versions_agree():
-    """Guards the release: every manifest carries the same name and version 0.1.0."""
+    """Guards the release: every manifest carries the same name and version 0.1.1."""
     for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "gemini-extension.json"):
         with open(os.path.join(REPO, rel), encoding="utf-8") as handle:
             data = json.load(handle)
-        assert (data["name"], data["version"]) == ("pr-silence-gate", "0.1.0"), rel
+        assert (data["name"], data["version"]) == ("pr-silence-gate", "0.1.1"), rel
