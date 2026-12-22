@@ -393,6 +393,7 @@ def judge(cmd, api=gh_api, env=None):
             return 0, ("WARNING %s: raw GraphQL addComment, the target thread cannot be resolved, "
                        "so the silence counter was not applied." % NAME)
         return 0, ""
+    # Fail open on every GitHub read error: a gate that cannot judge warns and lets the command pass.
     try:
         ours = resolve_ours(env, api)
     except GhError as exc:
@@ -451,6 +452,7 @@ def run_check(spec, as_json=False, api=gh_api, env=None):
     except GhError as exc:
         print("%s: could not read %s#%s: %s" % (NAME, repo, number, exc), file=sys.stderr)
         return 4
+    # count is None for our own repository or a thread opened by someone else: nothing was counted.
     if as_json:
         print(json.dumps(result, ensure_ascii=False))
     elif result["count"] is None:
